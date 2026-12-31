@@ -16,12 +16,13 @@ public class Player : MonoBehaviour
     [SerializeField] private float gravity = -0.5f;
     [SerializeField] private float debugKickStrength;
     [SerializeField] public int playerTeam;
-    [SerializeField] private Transform offBallTeamPosition;
+    [SerializeField] private Transform basePosition;
     [SerializeField] private GameObject teamGoal;
     [SerializeField] private GameObject enemyGoal;
     [SerializeField] private Transform dummy;
     [SerializeField] private TextMeshPro debugText;
-    private float pitchLength = 5;
+    private float pitchLength = 7;
+    private float pitchWidth = 5;
     private int GroundLayer = 6;
     private float playerHeight = 0.4f;
     private float playerWidth = 0.2f;
@@ -52,12 +53,13 @@ public class Player : MonoBehaviour
     }
     private GameStates gameStates;
     private Dictionary<Action,float> onBallActionUtility = new Dictionary<Action, float>();
+    private Dictionary<Action,float> offBallActionUtilityT = new Dictionary<Action, float>();
+    private Dictionary<Action,float> offBallActionUtilityE = new Dictionary<Action, float>();
     private List<Vector3> ballCarrySpots;
     
     private void Start()
     {
         jumpAction = InputSystem.actions.FindAction("Jump");
-
         players = FindObjectsByType<Player>().ToList();
         ball = FindAnyObjectByType<Ball>();
         Debug.Log(players.Count());
@@ -96,6 +98,7 @@ public class Player : MonoBehaviour
         {
             kickCD -= Time.deltaTime;
         }
+        closestEnemyPlayer = GetClosestEnemyPlayer().transform;
         ResolveMovement();
         Gravity();
         if (jumpAction.WasPressedThisFrame())
@@ -107,6 +110,7 @@ public class Player : MonoBehaviour
             canKick = true;
         }
         
+        
         switch (gameStates)
         {
             case GameStates.idle:
@@ -114,7 +118,7 @@ public class Player : MonoBehaviour
             case GameStates.ihaveball:
             DecideOnBallPositionTarget();
             UpdateOnBallActionUtilityScores();
-            UpdateDebugText();
+            UpdateDebugTextOnBall();
             if (GetClosestPlayerToBall() != GetComponent<Player>())
             {
                 Player a = GetClosestPlayerToBall();
@@ -129,11 +133,14 @@ public class Player : MonoBehaviour
             }
             if (Vector3.Magnitude(footPosition.position - ball.transform.position) <= playerWidth  && canKick) // condition for canKick?
             {
-                HighestUtilityAction().Invoke();
+                HighestUtilityActionOnBall().Invoke();
             }
             break;
             case GameStates.teamhasball:
-            DecideOffBallTeamPositionTarget();
+            
+            UpdateOffBallActionUtilityScoresT();
+            HighestUtilityActionOffBallT().Invoke();
+
             if (GetClosestPlayerToBall() == GetComponent<Player>())
             {
                 InitialiseIHaveBall();
@@ -144,7 +151,9 @@ public class Player : MonoBehaviour
             }
             break;
             case GameStates.enemyhasball:
-            DecideOffBallEnemyPositionTarget();
+            UpdateOffBallActionUtilityScoresE();
+            HighestUtilityActionOffBallE().Invoke();
+            UpdateDebugTextOffBallE();
             if (GetClosestPlayerToBall() == GetComponent<Player>())
             {
                 InitialiseIHaveBall();
@@ -161,9 +170,9 @@ public class Player : MonoBehaviour
     }
     private void ResolveMovement()
     {
-        
         if (Vector3.Magnitude(ProjectDown(transform.position) - ProjectDown(targetPos)) >= playerWidth)
         {
+            Vector3.Slerp(ProjectDown(transform.forward),new Vector3(targetPos.x - transform.position.x,0,targetPos.z - transform.position.z),0.1f);
             transform.forward = new Vector3(targetPos.x - transform.position.x,0,targetPos.z - transform.position.z);
             transform.position = transform.position + transform.forward*Time.deltaTime*playerSpeed;
         }
@@ -196,10 +205,19 @@ public class Player : MonoBehaviour
     {
         //Gizmos.DrawLine(transform.position,transform.position-transform.up*playerHeight/2);
     }
+
+    private void NullAction()
+    {
+        
+    }
+
+    /*
+    On Ball Actions!!!!!
+    */
+
     /// <summary>
     /// Pass ball to target.
     /// </summary>
-    /// <param name="targetDir"></param>
     private void Pass()
     {
         if (canKick)
@@ -208,14 +226,6 @@ public class Player : MonoBehaviour
             Vector3 impulseDir = ball.AngleUp(new Vector3(passingTarget.position.x,0,passingTarget.position.z) - ball.transform.position,15);
             ball.LaunchBall(impulseDir,2.5f);
         }
-    }
-    /// <summary>
-    /// Pass ball to position
-    /// </summary>
-    /// <param name="targetDir"></param>
-    private void PassToSpace(Vector3 targetDir)
-    {
-        
     }
     /// <summary>
     /// Hit ball towards goal fast. Put target shot placement spot as argument for function?
@@ -227,7 +237,7 @@ public class Player : MonoBehaviour
         {
             kickCD = 1f;
             Vector3 impulseDir = ball.AngleUp(new Vector3(enemyGoal.transform.position.x,0,enemyGoal.transform.position.z) - transform.position,25);
-            ball.LaunchBall(impulseDir,4);
+            ball.LaunchBall(impulseDir,3.5f);
         }
     }
     /// <summary>
@@ -239,7 +249,7 @@ public class Player : MonoBehaviour
         {
             kickCD = 1f;
             Vector3 impulseDir = ball.AngleUp(new Vector3(-teamGoal.transform.position.x,0,-teamGoal.transform.position.z) - transform.position,65);
-            ball.LaunchBall(impulseDir,4);
+            ball.LaunchBall(impulseDir,3);
         }
     }
     /// <summary>
@@ -260,7 +270,68 @@ public class Player : MonoBehaviour
         }
     }
 
+    /*
+    Off Ball In Possession Actions!!!!!
+    */
 
+    private void HoldPositionT()
+    {
+        // Calculate where you want to stand or something;
+        targetPos = ProjectDown(basePosition.position);
+        float widthOffset;
+        float lengthOffset;
+
+        widthOffset = ball.transform.position.z/2;
+        lengthOffset = ball.transform.position.x/8;
+
+        targetPos += new Vector3(lengthOffset,0,widthOffset);
+        targetPos = new Vector3(Mathf.Clamp(targetPos.x,-pitchLength/2,pitchLength/2),0,Mathf.Clamp(targetPos.z,-pitchWidth/2,pitchWidth/2));
+    }
+
+    /*
+    Off Ball Out Of Possession Actions!!!!!
+    */
+
+    /// <summary>
+    /// Try to make a touch on the ball. Manager decides if it is successful?
+    /// </summary>
+    private void Tackle()
+    {
+        
+    }
+    /// <summary>
+    /// Run towards ball
+    /// </summary>
+    private void PressBall()
+    {
+        targetPos = ProjectDown(ball.transform.position);
+    }
+    /// <summary>
+    /// Stick close to closestEnemyPlayer
+    /// </summary>
+    private void MarkPlayer()
+    {
+        float markingTightness = 0.8f; // in [0,1]
+        Vector3 markingPosition = markingTightness*closestEnemyPlayer.position + (1-markingTightness)*basePosition.position;
+        targetPos = ProjectDown(markingPosition);
+        
+    }
+    /// <summary>
+    /// Set target position based on where ball is (and closest player?)
+    /// </summary>
+    private void HoldPositionE()
+    {
+        // Calculate where you want to stand or something;
+        targetPos = ProjectDown(basePosition.position);
+        float widthOffset;
+        float lengthOffset;
+
+        widthOffset = ball.transform.position.z/2;
+        lengthOffset = ball.transform.position.x/4;
+
+        targetPos += new Vector3(lengthOffset-(transform.position.x - teamGoal.transform.position.x)*1/3,0,widthOffset);
+        targetPos =  new Vector3(Mathf.Clamp(targetPos.x,-pitchLength/2,pitchLength/2),0,Mathf.Clamp(targetPos.z,-pitchWidth/2,pitchWidth/2)*2/3);
+    }
 
     /// <summary>
     /// Initialises the Action Utility Dictionary with actions for Keys and (weights) floats for Values. 
@@ -275,6 +346,21 @@ public class Player : MonoBehaviour
         onBallActionUtility.Add(BallCarry,0);
         onBallActionUtility.Add(Pass,0);
         
+    }
+    private void InitialiseOffBallActionUtilityTTable()
+    {
+        offBallActionUtilityT.Clear();
+
+        offBallActionUtilityT.Add(HoldPositionT,0);
+    }
+    private void InitialiseOffBallActionUtilityETable()
+    {
+        offBallActionUtilityE.Clear();
+
+        offBallActionUtilityE.Add(Tackle,0);
+        offBallActionUtilityE.Add(MarkPlayer,0);
+        offBallActionUtilityE.Add(PressBall,0);
+        offBallActionUtilityE.Add(HoldPositionE,0);
     }
     private void UpdateShootUtility()
     {
@@ -292,12 +378,43 @@ public class Player : MonoBehaviour
     {
         onBallActionUtility[Clear] = EvalClearScore();
     }
+    private void UpdateTackleUtility()
+    {
+        offBallActionUtilityE[Tackle] = EvalTackleScore();
+    }
+    private void UpdateHoldPositionEUtility()
+    {
+        offBallActionUtilityE[HoldPositionE] = EvalHoldPositionEScore();
+    }
+    private void UpdatePressBallUtility()
+    {
+        offBallActionUtilityE[PressBall] = EvalPressBallScore();
+    }
+    private void UpdateMarkPlayerUtility()
+    {
+        offBallActionUtilityE[MarkPlayer] = EvalMarkPlayerScore();
+    }
+    private void UpdateHoldPositionTUtility()
+    {
+        offBallActionUtilityT[HoldPositionT] = EvalHoldPositionTScore();
+    }
     private void UpdateOnBallActionUtilityScores()
     {
         UpdateShootUtility();
         UpdateBallCarryUtility();
         UpdateClearUtility();
         UpdatePassUtility();
+    }
+    private void UpdateOffBallActionUtilityScoresT()
+    {
+        UpdateHoldPositionTUtility();
+    }
+    private void UpdateOffBallActionUtilityScoresE()
+    {
+        UpdateTackleUtility();
+        UpdateMarkPlayerUtility();
+        UpdateHoldPositionEUtility();
+        UpdatePressBallUtility();
     }
 
     private void InitialiseIdle()
@@ -322,34 +439,6 @@ public class Player : MonoBehaviour
     {
         gameStates = GameStates.transition;
     }
-
-    private void DecideOffBallEnemyPositionTarget()
-    {
-        // Calculate where you want to stand or something;
-        targetPos = ProjectDown(offBallTeamPosition.position);
-        float widthOffset;
-        float lengthOffset;
-
-        widthOffset = ball.transform.position.z/2;
-        lengthOffset = ball.transform.position.x/4;
-
-        targetPos += new Vector3(lengthOffset-(transform.position.x - teamGoal.transform.position.x)*1/3,0,widthOffset*2/3);
-        targetPos =  new Vector3(Mathf.Clamp(targetPos.x,-5,5),0,Mathf.Clamp(targetPos.z,-4,4));
-    }
-    private void DecideOffBallTeamPositionTarget()
-    {
-        // Calculate where you want to stand or something;
-        targetPos = ProjectDown(offBallTeamPosition.position);
-        float widthOffset;
-        float lengthOffset;
-
-        widthOffset = ball.transform.position.z/2;
-        lengthOffset = ball.transform.position.x/8;
-
-        
-        targetPos += new Vector3(lengthOffset,0,widthOffset);
-        targetPos =  new Vector3(Mathf.Clamp(targetPos.x,-5,5),0,Mathf.Clamp(targetPos.z,-4,4));
-    }
     private void DecideOnBallPositionTarget()
     {
         targetPos = ProjectDown(ball.transform.position);
@@ -366,6 +455,19 @@ public class Player : MonoBehaviour
             }
         }
         return closestPlayer;
+    }
+    private Player GetClosestEnemyPlayer()
+    {
+        Player returnPlayer = FindAnyObjectByType<Player>();
+        float distance = Vector3.Magnitude(returnPlayer.transform.position - transform.position);
+        foreach(Player player in enemyPlayers)
+        {
+            if (Vector3.Magnitude(player.transform.position - transform.position) < Vector3.Magnitude(returnPlayer.transform.position - transform.position))
+            {
+                returnPlayer = player;    
+            }
+        }
+        return returnPlayer;
     }
 
     // Eval functions: returns float in [0,1]. components in [0,1], sum divided by sum of weights
@@ -398,7 +500,7 @@ public class Player : MonoBehaviour
             Vector3 lineToEnemy = enemyPlayer.transform.position - transform.position;
             if (Vector3.Angle(lineToGoal,lineToEnemy) <= 30)
             {
-                enemiesInfrontEval -= 1/Mathf.Pow(1+Vector3.Angle(lineToGoal,lineToEnemy),1);
+                enemiesInfrontEval -= 1/Mathf.Pow(1+0.5f*Vector3.Angle(lineToGoal,lineToEnemy),1);
             }
         }
         components.Add(enemiesInfrontEval);
@@ -435,20 +537,19 @@ public class Player : MonoBehaviour
                 distanceComponent = 1/(Mathf.Pow(distance-1,2)+1);
                 components.Add(distanceComponent);
                 weights.Add(distanceWeight);
+                Vector3 lineToTarget = teamPlayer.transform.position - ball.transform.position;
 
                 // Guys infront
                 float enemiesInfrontEval = 0f;
                 float enemiesInfrontMult = 1f;
-                Vector3 lineToTarget = teamPlayer.transform.position - ball.transform.position;
                 foreach (Player enemyPlayer in enemyPlayers)
                 {
                     Vector3 lineToEnemy = enemyPlayer.transform.position - ball.transform.position;
                     if (Vector3.Angle(lineToTarget,lineToEnemy) <= 30 && Vector3.Magnitude(lineToEnemy) - Vector3.Magnitude(lineToTarget) < 0f)
                     {
-                        enemiesInfrontEval -= 1/Mathf.Pow(1+Vector3.Angle(lineToTarget,lineToEnemy),1);
+                        enemiesInfrontEval -= 1/Mathf.Pow(1+0.5f*Vector3.Angle(lineToTarget,lineToEnemy),1);
                     }
                 }
-                Debug.Log($"enemiesInfrontEval: {enemiesInfrontEval}");
                 components.Add(enemiesInfrontEval);
                 weights.Add(enemiesInfrontMult);
 
@@ -459,12 +560,12 @@ public class Player : MonoBehaviour
                 
                 foreach (Player enemyPlayer in enemyPlayers)
                 {
-                    
+                    enemiesCloseEval += 0.05f;
                     Vector3 lineToEnemy = enemyPlayer.transform.position - teamPlayer.transform.position;
                     if (Vector3.Magnitude(lineToEnemy) <= 1.5f)
                     {
                         float teamEnemyDelta = Mathf.Abs(Vector3.Magnitude(ball.transform.position - teamPlayer.transform.position) - Vector3.Magnitude(ball.transform.position - enemyPlayer.transform.position));
-                        enemiesCloseEval -= 1/Mathf.Pow(1+Vector3.Magnitude(lineToEnemy),1) * 1/(Mathf.Pow(1+teamEnemyDelta,3));
+                        enemiesCloseEval += -1/Mathf.Pow(1+Vector3.Magnitude(lineToEnemy),1) * 1/(Mathf.Pow(1+teamEnemyDelta,3));
                     }
                     
                 }
@@ -481,6 +582,16 @@ public class Player : MonoBehaviour
                 distanceToGoalEval = 2*Mathf.Pow(difference/pitchLength,1);
                 components.Add(distanceToGoalEval);
                 weights.Add(distanceToGoalMult);
+
+                // angle from forward direction
+                float angleEval = 0f;
+                float angleWeight = 0.5f;
+                if (Vector3.Angle(lineToTarget,transform.forward) <= 60)
+                {
+                    angleEval = 0.1f;
+                }
+                components.Add(angleEval);
+                weights.Add(angleWeight);
 
                 // sum all components and weights
                 for (int i = 0; i < components.Count; i++)
@@ -538,7 +649,7 @@ public class Player : MonoBehaviour
             float distance = Vector3.Magnitude(enemy.transform.position - ball.transform.position);
             if (distance <= 2f)
             {
-                enemyProximityComponent += 1/Mathf.Pow((1+distance),3);
+                enemyProximityComponent += 1/Mathf.Pow((1+distance),3) - 0.2f;
             }
         }
         components.Add(enemyProximityComponent);
@@ -551,10 +662,134 @@ public class Player : MonoBehaviour
         }
         return totalEval;
     }
-    private Action HighestUtilityAction()
+
+    /*
+    In possession utility evaluation
+    */
+
+    private float EvalHoldPositionTScore()
+    {
+        return 1;
+    }
+
+    /*
+    Out of possession utility evaluation
+    */
+
+    private float EvalTackleScore()
+    {
+        List<float> components = new List<float>();
+        List<float> weights = new List<float>();
+        float totalEval = 0;
+
+        return totalEval;
+    }
+    private float EvalHoldPositionEScore()
+    {
+        List<float> components = new List<float>();
+        List<float> weights = new List<float>();
+        float totalEval = 0.5f;
+        return totalEval;
+    }
+    private float EvalMarkPlayerScore()
+    {
+        List<float> components = new List<float>();
+        List<float> weights = new List<float>();
+        float totalEval = 0;
+        Transform closestMarkingPlayer = closestEnemyPlayer.GetComponent<Player>().closestEnemyPlayer;
+
+        // distrance of enemie plasyer component!!1!
+        float distanceEval = 0f;
+        float distanceWeight = 1f;
+        float distance = Vector3.Magnitude(closestEnemyPlayer.position - transform.position);
+        distanceEval = 1/MathF.Pow(1+0.5f*distance,1);
+        components.Add(distanceEval);
+        weights.Add(distanceWeight);
+
+        // distance to basePosition
+
+        float distanceEval2 = 0f;
+        float distanceWeight2 = 1f;
+        distance = Vector3.Magnitude(transform.position - basePosition.position);
+        distanceEval2 = -0.5f*Mathf.Sqrt(distance);
+        components.Add(distanceEval2);
+        weights.Add(distanceWeight2);
+
+        // likelihood ofgetting a pass?
+
+        float passchanceEval = 0f;
+        float passchanceWeight = 1f;
+        if (closestMarkingPlayer == transform)
+        {
+            passchanceEval = 1/Mathf.Pow(1+Vector3.Magnitude(ProjectDown(transform.position) - ProjectDown(closestMarkingPlayer.position)),1);
+        }
+        else
+        {
+            passchanceEval = 1/Mathf.Pow(1+Vector3.Magnitude(ProjectDown(transform.position) - ProjectDown(closestMarkingPlayer.position)),2);
+        }
+        components.Add(passchanceEval);
+        weights.Add(passchanceWeight);
+
+        // sum all components and weights
+        for (int i = 0; i < components.Count; i++)
+        {
+            totalEval += (components[i] * weights[i])/weights.Sum();;
+        }
+        return totalEval;
+    }
+    private float EvalPressBallScore()
+    {
+        List<float> components = new List<float>();
+        List<float> weights = new List<float>();
+        float totalEval = 0;
+        float distanceToBall = Vector3.Magnitude(ProjectDown(transform.position) - ProjectDown(ball.transform.position));
+        bool isClosestToBall = true;
+        foreach (Player player in teamPlayers)
+        {
+            if (player != GetComponent<Player>())
+            {
+                float playerDistanceToBall = Vector3.Magnitude(ProjectDown(player.transform.position) - ProjectDown(ball.transform.position));
+                if (playerDistanceToBall < distanceToBall)
+                {
+                    isClosestToBall = false;
+                }
+            }
+        }
+
+        // are you the closest player?
+        float closestPlayerEval = 0;
+        float closestPlayerWeight = 1f;
+        if (isClosestToBall)
+        {
+            closestPlayerEval = 1f;
+        }
+        else
+        {
+            closestPlayerEval = 0f;
+        }
+        components.Add(closestPlayerEval);
+        weights.Add(closestPlayerWeight);
+
+        // distance
+        float distanceEval = 0f;
+        float distanceMult = 1f;
+
+        distanceEval = 1/Mathf.Pow((1+distanceToBall),1);
+        components.Add(distanceEval);
+        weights.Add(distanceMult);
+
+        // sum all components and weights
+        for (int i = 0; i < components.Count; i++)
+        {
+            totalEval += (components[i] * weights[i])/weights.Sum();;
+        }
+        return totalEval;
+    }
+
+    private Action HighestUtilityActionOnBall()
     {
         float returnActionWeight = 0;
-        Action returnAction = Pass;
+        Action returnAction = NullAction;
         foreach (Action action in onBallActionUtility.Keys)
         {
             float tempWeight = onBallActionUtility[action];
@@ -566,9 +801,37 @@ public class Player : MonoBehaviour
         }
         return returnAction;
     }
-    
-    
-    private void UpdateDebugText()
+    private Action HighestUtilityActionOffBallT()
+    {
+        float returnActionWeight = 0;
+        Action returnAction = NullAction;
+        foreach (Action action in offBallActionUtilityT.Keys)
+        {
+            float tempWeight = offBallActionUtilityT[action];
+            if (tempWeight > returnActionWeight)
+            {
+                returnActionWeight = tempWeight;
+                returnAction = action;
+            }
+        }
+        return returnAction;
+    }
+    private Action HighestUtilityActionOffBallE()
+    {
+        float returnActionWeight = 0;
+        Action returnAction = NullAction;
+        foreach (Action action in offBallActionUtilityE.Keys)
+        {
+            float tempWeight = offBallActionUtilityE[action];
+            if (tempWeight > returnActionWeight)
+            {
+                returnActionWeight = tempWeight;
+                returnAction = action;
+            }
+        }
+        return returnAction;
+    }
+    private void UpdateDebugTextOnBall()
     {
         debugText.text = "";
         string temp = "";
@@ -578,9 +841,33 @@ public class Player : MonoBehaviour
         }
         debugText.text = temp;
     }
+    private void UpdateDebugTextOffBallT()
+    {
+        debugText.text = "";
+        string temp = "";
+        foreach(Action action in offBallActionUtilityT.Keys)
+        {
+            temp += $"\nAction:  {action.Method.ToString()} \n Score: {offBallActionUtilityT[action].ToString()}";
+        }
+        debugText.text = temp;
+    }
+    private void UpdateDebugTextOffBallE()
+    {
+        debugText.text = "";
+        string temp = "";
+        foreach(Action action in offBallActionUtilityE.Keys)
+        {
+            temp += $"\nAction:  {action.Method.ToString()} \n Score: {offBallActionUtilityE[action].ToString()}";
+        }
+        debugText.text = temp;
+    }
     private Vector3 ProjectDown(Vector3 vector)
     {
         return new Vector3(vector.x,0,vector.z);
+    }
+    private Vector3 BallPosInFuture()
+    {
+        return ball.transform.position;
     }
     
 
